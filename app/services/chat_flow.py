@@ -7,7 +7,12 @@ import logging
 from langchain_core.documents import Document
 from langchain_core.tools import Tool
 from langchain_tavily import TavilySearch
-
+from qdrant_client.models import (
+    Filter,
+    FieldCondition,
+    MatchValue,
+)
+from qdrant_client.http import models 
 class ChatState(TypedDict):
     user_query : str
     start_time : str 
@@ -16,13 +21,13 @@ class ChatState(TypedDict):
     end_time   : Optional[str]=None
     guardrails : Optional[bool]
     pii_info   : Optional[List[str]]
-    relevant_docs:Optional[List[Document]]
+    search_docs:Optional[List[Document]]
     response   : Optional[str]
     web_search_results:Optional[List[str]]
     error      : Optional[str]
 
 class IntentRoute(TypedDict):
-    intent     : Literal['Greeting','DocumentSearch','WebSearch','General'] 
+    intent     : Literal['Greeting','DocumentSearch','WebSearch'] 
     reason     : str
 
 def analyze_query(state : ChatState):
@@ -83,20 +88,37 @@ def search_knowledge_base(state: ChatState):
 
         print("Searcching the Knowledge Base for Relevant Documents..")
 
+        user_id = state.get("user_id")
+
+        print(user_id)
+
+        vector_store.client.create_payload_index(
+        collection_name=vector_store.collection_name,
+        field_name="metadata.user_id",
+        field_schema=models.PayloadSchemaType.INTEGER,
+        wait=True,
+        )
+
         writer({"Status":"Searching the Relevant Files"})
 
-        retriever = vector_store.as_retriever(
-                            search_type="mmr",
-                            search_kwargs={"k": 5}
-                        )
-        
-        user_message = state.get("user_query")
+        search_results = vector_store.similarity_search_with_score(
+            query=state.get("user_query"),
+            k=3,
+            score_threshold=0.8,
+            filter=models.Filter(
+                must=[
+                    models.FieldCondition(
+                        # You MUST use metadata.user_id because of your payload structure
+                        key="metadata.user_id", 
+                        match=models.MatchValue(value=user_id)
+                    )
+                ]
+            )
+        )
 
-        search_results = retriever.invoke(user_message)
-        
-        print("Relevant Documents Found : ",search_results)
+        state["search_docs"] = [doc for doc, score in search_results]
 
-        state["relevant_docs"] = search_results
+        print("Search Results Found : ",search_results)
 
         return state
     
@@ -134,8 +156,9 @@ def web_search_node(state : ChatState):
         writer({"Status":"Searching the Web"})
 
         tool = TavilySearch(
-            max_results=5,
+            max_results=2,
             topic="general",
+            api_key = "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",
             # include_answer=False,
             # include_raw_content=False,
             # include_images=False,
@@ -148,6 +171,8 @@ def web_search_node(state : ChatState):
 
         search_results = tool.invoke(input=user_message)
 
+        print("Web Search Results Found : ",search_results)
+
         prompt = f"You are a Web Research Assistant ! .The user is asking for the real time info from the web .Based on the user messsage {user_message} Please find in the with the search results {search_results} and answer the request of the user from the context found"
 
         result = llm.invoke(prompt)
@@ -155,6 +180,7 @@ def web_search_node(state : ChatState):
         return {"web_search_results":search_results,"response":result.content}
     
     except Exception as e:
+        print(e)
         state["error"] = str(e)
 
 

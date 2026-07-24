@@ -1,15 +1,16 @@
 # app/routes/chat.py
 
-from fastapi import APIRouter, WebSocketDisconnect, WebSocket
+from fastapi import APIRouter, WebSocketDisconnect, WebSocket,Depends
 import json
 from app.services.chat_flow import chat_workflow
 from datetime import datetime
+from app.security.auth_router import get_current_user,get_role_of_user,get_current_user_ws
 
 chat_router = APIRouter(prefix="/chat", tags=["Chat API"])
 
 
 @chat_router.websocket("/query")
-async def chat_with_ai(websocket: WebSocket):
+async def chat_with_ai(websocket: WebSocket,current_user = Depends(get_current_user_ws)):
     await websocket.accept()
     print("WebSocket connected")
 
@@ -54,6 +55,7 @@ async def chat_with_ai(websocket: WebSocket):
             initial_state = {
                 "user_query": user_query,
                 "start_time": datetime.now().isoformat(),
+                "user_id" :current_user["user_id"]
             }
 
             try:

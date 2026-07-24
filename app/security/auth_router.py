@@ -1,4 +1,4 @@
-from fastapi import APIRouter,Depends,HTTPException
+from fastapi import APIRouter,Depends,HTTPException,WebSocket
 from sqlalchemy.orm import Session
 from fastapi.security import OAuth2PasswordBearer
 from fastapi.responses import JSONResponse
@@ -140,3 +140,27 @@ def get_me(
         "email": user.email,
         "role": user.role,
     }
+
+
+async def get_current_user_ws(websocket: WebSocket,db: Session = Depends(get_db)):
+    print("=" * 50)
+    print("WebSocket URL:", websocket.url)
+    print("Query Params:", websocket.query_params)
+    print("Headers:", dict(websocket.headers))
+
+    token = websocket.query_params.get("token")
+
+    print("Extracted Token:", token)
+
+    if not token:
+        raise Exception("Token missing")
+
+    decoded_details = decode_access_token(token,secret_key="ThisIsASecretKey")   # your existing verification
+    user = db.query(User).filter(User.username == decoded_details["sub"]).first()
+
+    return {
+            "user_id": user.user_id,
+            "sub": user.username,
+            "email": user.email,
+            "role": user.role
+        }
